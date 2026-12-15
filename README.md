@@ -1,13 +1,18 @@
 # Meter
 
 A private, single-user dashboard for coding assistant quotas and local activity.
-It binds to IPv4 loopback, serves its own assets and renders times in Pacific/Auckland.
+It defaults to IPv4 loopback, serves its own assets and renders times in Pacific/Auckland.
 
 ## Run
 
 On this workstation, run `./start` and open [Meter](http://127.0.0.1:8765/).
 This starts a transient user service. It does not install a login or boot hook.
 Stop it with `systemctl --user stop meter-dashboard`. Run `./start` again after a reboot.
+
+For access from other devices on a trusted network, stop the existing service
+and start it on all IPv4 interfaces with `METER_HOST=0.0.0.0 ./start`. Open
+`http://<machine-ip>:8765/` on the other device. A plain `./start` after
+stopping the service restores loopback-only access.
 
 Alternatively, use Python 3.11+ with timezone data in the foreground.
 
@@ -65,8 +70,9 @@ Python reads local logs and opens the SQLite databases in read-only mode.
 Aggregates stay in server memory. The browser receives totals, time buckets
 and quota readings. No transcripts, account identifiers or credentials go to
 the browser. Theme and manually entered credits use browser local storage.
-Only run this on a trusted machine. Other processes on the host can access the
-local endpoint. Do not publish or tunnel the port.
+Meter serves plain HTTP without sign-in. Anyone who can reach its port can
+view the usage and quota summaries and request a refresh. Use network mode
+only on a trusted network. Do not publish or forward the port to the internet.
 
 ## Tests and assets
 

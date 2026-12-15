@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -245,6 +246,37 @@ class ServerTest(unittest.TestCase):
             clock.return_value = 150
             self.assertEqual(snap.snapshot(True)["pending"], ["codex"])
             self.assertEqual(thread.call_count, 2)
+
+    def test_network_listener_accepts_machine_name_and_rejects_unrelated_hosts(self):
+        server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+        self.addCleanup(server.server_close)
+        server.snapshot = Snapshot({})
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        port = server.server_port
+
+        def status(name, origin):
+            conn = HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request(
+                "GET",
+                "/api/state",
+                headers={
+                    "Host": f"{name}:{port}",
+                    "Origin": f"http://{origin}:{port}",
+                    "X-Meter": "local",
+                },
+            )
+            response = conn.getresponse()
+            response.read()
+            conn.close()
+            return response.status
+
+        local = socket.gethostname()
+        self.assertEqual(status(local, local), 200)
+        self.assertEqual(status("0.0.0.0", "0.0.0.0"), 200)
+        self.assertEqual(status("127.0.0.1", "127.0.0.1"), 200)
+        self.assertEqual(status(local, "other.test"), 403)
+        self.assertEqual(status("other.test", "other.test"), 403)
 
     def test_loopback_routes_and_origins(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

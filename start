@@ -4,6 +4,11 @@ set -eu
 cd -- "$(dirname -- "$0")"
 export TZ=Pacific/Auckland
 port="${METER_PORT:-8765}"
+host="${METER_HOST:-127.0.0.1}"
+if [[ "$host" != 127.0.0.1 && "$host" != 0.0.0.0 ]]; then
+    echo 'METER_HOST must be 127.0.0.1 or 0.0.0.0.' >&2
+    exit 2
+fi
 if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1024 || 10#$port > 65535 )); then
     echo 'Choose a port between 1024 and 65535.' >&2
     exit 2
@@ -20,6 +25,9 @@ if [[ -z "${METER_CLAUDE_CWD:-}" && -d "$HOME/src/disco" ]]; then
 fi
 systemd-run --user --collect --unit=meter-dashboard --description="Meter local usage dashboard" \
     --working-directory="$PWD" --property=UMask=0077 \
-    --setenv="PATH=$PATH" --setenv="TZ=$TZ" --setenv="METER_PORT=$port" \
+    --setenv="PATH=$PATH" --setenv="TZ=$TZ" --setenv="METER_PORT=$port" --setenv="METER_HOST=$host" \
     --setenv="METER_CLAUDE_CWD=$cwd" "$(command -v python3)" server.py
+if [[ "$host" == 0.0.0.0 ]]; then
+    echo "Listening on all IPv4 interfaces. Anyone who can reach port $port can view usage."
+fi
 echo "Open http://127.0.0.1:$port/"

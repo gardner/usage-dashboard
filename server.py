@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -79,11 +80,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def allowed(self):
-        host = self.headers.get("Host", "")
-        return host in {
-            f"localhost:{self.server.server_port}",
-            f"127.0.0.1:{self.server.server_port}",
-        } and (
+        host = self.headers.get("Host", "").lower()
+        # A wildcard listener still knows which local address accepted the request.
+        address = self.connection.getsockname()[0]
+        names = {address}
+        if address == "127.0.0.1":
+            names.add("localhost")
+        if self.server.server_address[0] == "0.0.0.0":
+            machine = socket.gethostname().lower()
+            names.update({"0.0.0.0", machine, machine.split(".")[0] + ".local"})
+        return host in {f"{name}:{self.server.server_port}" for name in names} and (
             self.headers.get("Origin") in (None, "http://" + host)
             and self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none")
         )
@@ -123,12 +129,14 @@ class Handler(BaseHTTPRequestHandler):
         self.route(True)
 
 
-def serve(port):
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as http:
+def serve(port, host="127.0.0.1"):
+    if host not in ("127.0.0.1", "0.0.0.0"):
+        raise ValueError("METER_HOST must be 127.0.0.1 or 0.0.0.0")
+    with ThreadingHTTPServer((host, port), Handler) as http:
         http.snapshot = Snapshot()
-        print(f"Meter · http://127.0.0.1:{http.server_port}/", flush=True)
+        print(f"Meter · http://{host}:{http.server_port}/", flush=True)
         http.serve_forever()
 
 
 if __name__ == "__main__":
-    serve(int(os.environ.get("METER_PORT", "8765")))
+    serve(int(os.environ.get("METER_PORT", "8765")), os.environ.get("METER_HOST", "127.0.0.1"))
