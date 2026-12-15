@@ -134,6 +134,57 @@ def agy():
     return parse_agy(json.loads(command("agy", "usage", "--json", timeout=25)))
 
 
+class LoginRequired(Exception):
+    """A provider requires an interactive sign-in on the Meter host."""
+
+
+def parse_alibaba(result):
+    # bl 2.22 emits flat per{count}{unit}Percentage fields containing fractions.
+    # A missing window is not evidence of a full balance or an unlimited plan.
+    if not isinstance(result, dict) or result.get("hasQuotaData") is False:
+        raise ValueError("No Token Plan quota reported")
+    hours = {"Hour": 1, "Day": 24, "Week": 168, "Month": 720}
+    singles = {"Hour": "Hourly", "Day": "Daily", "Week": "Weekly", "Month": "Monthly"}
+    rows = []
+    for field, fraction in result.items():
+        match = re.fullmatch(r"per([1-9][0-9]*)(Hour|Day|Week|Month)Percentage", field)
+        if not match:
+            continue
+        if type(fraction) not in (int, float) or not 0 <= fraction <= 1:
+            raise ValueError("Invalid Token Plan usage fraction")
+        count, unit = int(match[1]), match[2]
+        label = singles[unit] if count == 1 else f"{count}-{unit.lower()}"
+        reset = result.get(field.removesuffix("Percentage") + "ResetTime")
+        rows.append((count * hours[unit], bucket(label, fraction * 100, reset)))
+    if not rows:
+        raise ValueError("Missing Token Plan usage windows")
+    return [row for _, row in sorted(rows, key=lambda pair: pair[0])]
+
+
+def alibaba():
+    # The CLI handles its own Console session. No model key or workspace is needed.
+    try:
+        raw = command(
+            "bl",
+            "usage",
+            "token-plan",
+            "--console-site",
+            "international",
+            "--console-region",
+            "ap-southeast-1",
+            "--output",
+            "json",
+            "--quiet",
+            "--timeout",
+            "10",
+        )
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == 3:
+            raise LoginRequired from None
+        raise
+    return parse_alibaba(json.loads(raw))
+
+
 def parse_zai(result):
     if result.get("code") != 200:
         raise ValueError("Quota unavailable")
@@ -269,4 +320,4 @@ def claude():
             pass
 
 
-READERS = {"codex": codex, "claude": claude, "agy": agy, "zai": zai}
+READERS = {"codex": codex, "claude": claude, "agy": agy, "alibaba": alibaba, "zai": zai}

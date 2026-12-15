@@ -39,9 +39,9 @@ const providers = {
   alibaba: {
     name: "Alibaba",
     logo: "alibabacloud-color",
-    source: "Manual entry",
+    source: "Bailian CLI · Singapore",
     usage:
-      "Local OpenCode Token Plan activity across the Alibaba and Firmstead provider profiles. Credits are a separate account measure.",
+      "Local OpenCode activity across the Alibaba and Firmstead profiles. Bailian reports the percentage of the plan used across your account, independently of these local token counts.",
   },
   zai: {
     name: "Z.AI",
@@ -117,24 +117,28 @@ function theme(mode) {
 theme(localStorage.getItem("meter.theme") || "light");
 $("#theme").onclick = () =>
   theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-const snapshot = (k) =>
-  k === "alibaba"
-    ? manual
-      ? {
-          at: manual.at,
-          value: [
-            {
-              name: "Plan cycle",
-              left: 100 * (1 - manual.used / manual.total),
-              reset: manual.reset,
-            },
-          ],
-        }
-      : {}
-    : state.sources[k] || {};
+function snapshot(k) {
+  const src = state.sources[k] || {};
+  if (k !== "alibaba" || !manual) return src;
+  const current = src.value?.some((w) => !w.reset || w.reset > now());
+  // Prefer the provider. A newer manual reading can replace a stale snapshot.
+  if (current && (!src.failed || src.at >= manual.at || (manual.reset && manual.reset <= now())))
+    return src;
+  return {
+    ...src,
+    manual: true,
+    at: manual.at,
+    value: [
+      { name: "Plan cycle", left: 100 * (1 - manual.used / manual.total), reset: manual.reset },
+    ],
+  };
+}
+const sourceName = (k, src) => (src.manual ? "Manual entry" : providers[k].source);
+const quotaPct = (k, value) =>
+  k === "alibaba" ? fmt(Math.round(value * 10) / 10) + "%" : pct(value);
 const windowsFor = (k) =>
   (snapshot(k).value || []).map((w) => ({ ...w, expired: !!w.reset && w.reset <= now() }));
-const pending = (k) => state.pending.includes(k) && k !== "alibaba";
+const pending = (k) => state.pending.includes(k);
 const activity = () => state.sources.activity?.value;
 const unavailable = (k) => !activity() || activity().errors.includes(k);
 function drawCards() {
@@ -143,7 +147,7 @@ function drawCards() {
       const src = snapshot(k),
         rows = windowsFor(k);
       const w = rows.filter((x) => !x.expired).sort((a, b) => a.left - b.left)[0];
-      const manualEntry = k === "alibaba";
+      const manualEntry = k === "alibaba" && (src.manual || (!w && !pending(k)));
       const low = w && w.left <= 10;
       const info = manualEntry
         ? "Set balance"
@@ -152,15 +156,16 @@ function drawCards() {
           : rows.length
             ? "Refresh due"
             : "Unavailable";
-      let label = manualEntry ? "Plan cycle" : w?.name.split(" · ").at(-1);
+      let label = w?.name.split(" · ").at(-1);
       if (src.failed) label = "Last known";
+      if (src.manual) label = "Manual";
       let body;
       if (w) {
         body =
           '<div class="figure ' +
           (low ? "danger" : "") +
           '">' +
-          html(pct(w.left)) +
+          html(quotaPct(k, w.left)) +
           "<small>left</small></div>" +
           bar(w.left) +
           '<div class="caption"><span>' +
@@ -168,7 +173,7 @@ function drawCards() {
           '</span><span title="' +
           stamp(w.reset) +
           '">' +
-          (w.reset ? icon("clock") + remaining(w.reset) : manualEntry ? "Manual" : "No reset") +
+          (w.reset ? icon("clock") + remaining(w.reset) : "No reset") +
           "</span></div>";
       } else {
         body =
@@ -206,7 +211,7 @@ function drawTable() {
     .map((k) => {
       const src = snapshot(k),
         rows = windowsFor(k);
-      const status = k === "alibaba" ? "Manual" : src.failed ? "Stale" : "Live";
+      const status = src.manual ? "Manual" : src.failed ? "Stale" : "Live";
       const name =
         '<td><button class="provider" data-detail="' + k + '">' + mark(k) + "</button></td>";
       if (!rows.length)
@@ -216,7 +221,7 @@ function drawTable() {
           '<td colspan="5"><button class="text-btn" data-detail="' +
           k +
           '">' +
-          (k === "alibaba"
+          (k === "alibaba" && !pending(k)
             ? "Record console balance"
             : pending(k)
               ? "Checking quota…"
@@ -235,7 +240,7 @@ function drawTable() {
             '</td><td><div class="pair ' +
             (w.left <= 10 ? "danger" : "") +
             '">' +
-            (w.expired ? "Expired" : bar(w.left) + html(pct(w.left))) +
+            (w.expired ? "Expired" : bar(w.left) + html(quotaPct(k, w.left))) +
             "</div></td><td>" +
             remaining(w.reset) +
             "</td><td>" +
@@ -243,7 +248,7 @@ function drawTable() {
             '</td><td><span class="tag ' +
             (w.expired || status !== "Live" ? "saved" : "") +
             '" title="' +
-            html(providers[k].source + " · " + stamp(src.at)) +
+            html(sourceName(k, src) + " · " + stamp(src.at)) +
             '">' +
             (w.expired ? "Expired" : status) +
             "</span></td></tr>",
@@ -411,15 +416,20 @@ function showInfo() {
       .map((k) => "<li><b>" + providers[k].name + "</b> · " + providers[k].source + "</li>")
       .join("") +
     "</ul>" +
-    "<p>Meter reads local counters and checks quotas while this tab is open. It never requests model completions. Alibaba credit entries stay in this browser.</p>";
+    "<p>Meter reads local counters and checks quotas while this tab is open. It never requests model completions. Bailian reports plan usage and reset times. Manual fallback entries stay in this browser.</p>";
   if (!dialog.open) dialog.showModal();
 }
 $("#info").onclick = $("#about").onclick = showInfo;
 const metric = (label, val) =>
   '<div class="metric"><span>' + label + "</span><b>" + fmt(val) + "</b></div>";
+function alibabaDetails(src, rows) {
+  if (pending("alibaba") && !rows.length) return "<p>Checking the Personal Token Plan…</p>";
+  if (src.failed || src.manual || !rows.some((w) => !w.expired)) return creditEditor();
+  return '<p><a href="https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal/usage-detail" target="_blank" rel="noreferrer">View credit totals in the Alibaba console ↗</a></p>';
+}
 function creditEditor() {
   return (
-    '<h3>Personal Token Plan</h3><p>Copy used and total credits from the <a href="https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal/usage-detail" target="_blank" rel="noreferrer">Alibaba usage console ↗</a>. For a percentage, use 100 as the total. Saved in this browser only.</p>' +
+    '<h3>Manual fallback</h3><p>Copy used and total credits from the <a href="https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal/usage-detail" target="_blank" rel="noreferrer">Alibaba usage console ↗</a>. For a percentage, use 100 as the total. Saved in this browser only.</p>' +
     '<form id="credit-form"><div class="row"><label>Used credits<input name="used" type="number" required min="0" step="any" value="' +
     html(manual?.used ?? "") +
     '"></label>' +
@@ -490,12 +500,15 @@ function showProvider(k) {
         metric("Recorded responses", count("calls"));
   $("#detail-content").innerHTML =
     (src.failed
-      ? '<div class="alert">Could not refresh. ' +
-        (src.at ? "Showing the last reading. " : "") +
-        "Check the provider login and refresh.</div>"
+      ? '<div class="alert">' +
+        (src.loginRequired
+          ? "Sign in to Bailian on the Meter host and refresh."
+          : "Could not refresh. Check the provider connection.") +
+        (src.manual ? " Showing your manual entry." : src.at ? " Showing the last reading." : "") +
+        "</div>"
       : "") +
     "<p>" +
-    providers[k].source +
+    sourceName(k, src) +
     (src.at ? " · " + stamp(src.at) : "") +
     "</p>" +
     rows
@@ -506,16 +519,17 @@ function showProvider(k) {
           '"><div class="row"><b>' +
           html(w.name) +
           "</b><strong>" +
-          (w.expired ? "Expired" : html(pct(w.left)) + " left") +
+          (w.expired ? "Expired" : html(quotaPct(k, w.left)) + " left") +
           "</strong></div>" +
           bar(w.expired ? 0 : w.left) +
           '<div class="muted">' +
+          (k === "alibaba" && !w.expired ? html(quotaPct(k, 100 - w.left)) + " used · " : "") +
           (w.total ? fmt(w.remaining) + " of " + fmt(w.total) + " left · " : "") +
           (w.reset ? "Resets " + stamp(w.reset) : "Reset time unavailable") +
           "</div></div>",
       )
       .join("") +
-    (k === "alibaba" ? creditEditor() : "") +
+    (k === "alibaba" ? alibabaDetails(src, rows) : "") +
     "<h3>Local activity · " +
     days +
     " days</h3>" +
@@ -523,7 +537,7 @@ function showProvider(k) {
     "<p>" +
     providers[k].usage +
     "</p>";
-  if (k === "alibaba") {
+  if ($("#credit-form")) {
     $("#credit-form").onsubmit = editBalance;
     $("#credit-form").oninput = (e) => {
       for (const i of $("#credit-form").querySelectorAll("input")) i.setCustomValidity("");
@@ -560,7 +574,8 @@ function render() {
   drawCards();
   drawTable();
   graph();
-  if (dialog.open && openId !== "alibaba" && openId !== "info") showProvider(openId);
+  if (dialog.open && openId !== "info" && !$("#credit-form")?.contains(document.activeElement))
+    showProvider(openId);
 }
 async function load(refresh = false) {
   if (fetching) return;

@@ -32,6 +32,37 @@ a known reset has no countdown. The visible tab checks for new readings every
 ten minutes. Manual refresh has a 30-second minimum interval. Failed reads
 keep the last available numbers with a stale indication.
 
+## JSON for review clients
+
+Use [the compact quota snapshot](http://127.0.0.1:8765/api/quotas) to compare
+the available windows, or [the full dashboard state](http://127.0.0.1:8765/api/state)
+for the activity history. Both are read-only GET requests. Open either address in
+a browser without a custom header. From another device use the host's LAN IP.
+
+```sh
+curl -fsS http://127.0.0.1:8765/api/quotas
+```
+
+In `sources`, keys are `codex`, `claude`, `agy`, `alibaba` and `zai`. Each
+successful reading includes `at` (Unix seconds) and a `value` array. Each item
+has a window `name`, percentage `left` from 0 to 100 and `reset` in Unix seconds
+or null. Manual balances are browser-local and never appear in the JSON.
+
+Skip providers in `pending` or with missing, failed or stale data. The compact
+endpoint marks a reading stale after ten minutes or a failed refresh. Discard
+expired windows until refreshed. Check all limits applying to the intended
+model. For example, an exhausted weekly allocation blocks a review even if
+the five-hour allocation has reset. Antigravity has separate model pools,
+and Z.AI's tools allowance is separate from its model limits.
+
+GET returns the cached snapshot without starting any commands. A fresh server
+starts empty. If no dashboard tab is open or the data is stale, request one
+refresh, then poll the snapshot until the relevant providers leave `pending`.
+
+```sh
+curl -fsS -X POST -H 'X-Meter: local' http://127.0.0.1:8765/api/refresh >/dev/null
+```
+
 ## Where the data comes from
 
 | Provider | Account quota | Activity on this machine |
@@ -39,7 +70,7 @@ keep the last available numbers with a stale indication.
 | Codex | [App server](https://developers.openai.com/codex/app-server/) over stdio using `account/rateLimits/read` | Changes in cumulative token counters in local and archived session logs |
 | Claude | [Claude Code](https://code.claude.com/docs/en/commands) built-in `/usage` in an isolated tmux session with `--safe-mode` | Local Claude project logs, deduplicated by message and request ID |
 | Antigravity | `agy usage --json` | Conversation summaries grouped by most recent activity. Steps cover each conversation's lifetime. Token counts are unavailable. |
-| Alibaba | [Personal Token Plan console](https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal/usage-detail) via manual entry | OpenCode v2 message counters for `alibaba-token-plan` and `firmstead-token-plan` |
+| Alibaba | [Bailian CLI](https://www.alibabacloud.com/help/en/model-studio/cli/usage-quota.md) via `bl usage token-plan` (Singapore) | OpenCode v2 message counters for `alibaba-token-plan` and `firmstead-token-plan` |
 | Z.AI | [Coding Plan monitor](https://github.com/zai-org/zai-coding-plugins/blob/main/plugins/glm-plan-usage/skills/usage-query-skill/scripts/query-usage.mjs) via an HTTPS GET | OpenCode v2 message counters for `zai-coding-plan` and `zai` |
 
 The installed providers and their existing sign-ins are needed for live reads.
@@ -50,12 +81,31 @@ that screen. Z.AI uses the active OpenCode credential via a provider-specific
 fixed Z.AI quota URL. No redirects are followed. A foreground process can use
 `ZAI_API_KEY` instead. The dashboard does not send model prompts.
 
-For Alibaba choose **Set balance**, open the console link and copy in the
-used and total credits. If the console gives a percentage, enter the percentage
-used and 100. The optional reset date uses New Zealand local time. The entry
-is stored only in this browser for this origin. Update it after usage or
-renewal. [Alibaba's quota guide](https://www.alibabacloud.com/help/en/model-studio/token-plan-usage-quota)
-explains the difference between credits and tokens.
+### Alibaba Personal Token Plan
+
+Meter uses the international Singapore console on the default Bailian profile.
+Install [Bailian CLI](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/cli/installation)
+with npm and make sure `bl` and Node.js are on the launcher's PATH. Sign in
+as the same OS user that runs Meter. Skip installation and login if already
+configured.
+
+```sh
+npm install --global --prefix "$HOME/.local" --ignore-scripts bailian-cli@2.22.0
+bl auth login --oauth --console-site international --console-region ap-southeast-1
+bl usage token-plan --console-site international --console-region ap-southeast-1 --output json
+```
+
+The usage command needs a Console session. OpenCode's inference key stays
+separate. If the session expires, sign in again on the host and refresh Meter.
+Meter displays the remaining percentage for each reported quota window and
+its reset time. Check the [Alibaba console](https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal/usage-detail)
+for absolute credit counts. [Plan credits and token counts](https://www.alibabacloud.com/help/en/model-studio/token-plan-usage-quota)
+are measured differently.
+
+A failed refresh leaves the previous reading marked stale. If live data is
+unavailable, the Alibaba panel also accepts a manual entry for this browser.
+A successful live reading takes precedence. No sign-in flow is exposed over
+the dashboard's HTTP interface.
 
 ## Interpretation and privacy
 

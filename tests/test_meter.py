@@ -231,6 +231,21 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(state["sources"]["agy"]["value"][0]["left"], 95)
         self.assertNotIn("do not return", json.dumps(state))
 
+    def test_quota_view_is_read_only_and_marks_stale_snapshots(self):
+        snap = Snapshot({})
+        with patch("server.time.time", return_value=1000):
+            snap.read_one("alibaba", lambda: [bucket("Monthly", 86.2)])
+            snap.read_one("activity", lambda: {"daily": {}})
+            snap.running.update({"activity", "codex"})
+            data = snap.quotas()
+            self.assertEqual(data["pending"], ["codex"])
+            self.assertEqual(list(data["sources"]), ["alibaba"])
+            self.assertFalse(data["sources"]["alibaba"]["stale"])
+            self.assertIn("activity", snap.snapshot()["sources"])
+            self.assertNotIn("stale", snap.snapshot()["sources"]["alibaba"])
+        with patch("server.time.time", return_value=1601):
+            self.assertTrue(snap.quotas()["sources"]["alibaba"]["stale"])
+
     def test_refreshes_are_coalesced_and_throttled(self):
         snap = Snapshot({"codex": list})
         with patch("server.threading.Thread") as thread, patch("server.time.time") as clock:
@@ -263,7 +278,6 @@ class ServerTest(unittest.TestCase):
                 headers={
                     "Host": f"{name}:{port}",
                     "Origin": f"http://{origin}:{port}",
-                    "X-Meter": "local",
                 },
             )
             response = conn.getresponse()
@@ -296,7 +310,25 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(request("/"), 200)
         self.assertEqual(request("/../server.py"), 404)
         self.assertEqual(request("/", Host="other.test"), 403)
-        self.assertEqual(request("/api/state"), 403)
+        self.assertEqual(request("/api/state"), 200)
+        self.assertEqual(request("/api/quotas"), 200)
+        self.assertEqual(request("/api/refresh", "POST"), 403)
+        self.assertEqual(request("/api/state", "POST"), 404)
+        self.assertEqual(request("/api/refresh"), 404)
+        self.assertEqual(request("/api/quotas", Origin="https://elsewhere.test"), 403)
+        self.assertEqual(request("/api/state", **{"Sec-Fetch-Site": "cross-site"}), 403)
+        self.assertEqual(
+            request(
+                "/api/state",
+                **{
+                    "Sec-Fetch-Site": "cross-site",
+                    "Sec-Fetch-Mode": "navigate",
+                    "Sec-Fetch-Dest": "document",
+                },
+            ),
+            200,
+        )
+        self.assertEqual(request("/api/refresh", "POST", **{"X-Meter": "local"}), 200)
         self.assertEqual(request("/api/state", **{"X-Meter": "local"}), 200)
         self.assertEqual(
             request(

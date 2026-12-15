@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from activity import NZ, Activity
-from quotas import READERS
+from quotas import READERS, LoginRequired
 
 STATIC = Path(__file__).resolve().parent / "static"
 TYPES = {
@@ -45,10 +45,14 @@ class Snapshot:
             value = fn()
             if not value:
                 raise ValueError("unavailable")
-        except Exception:  # noqa: BLE001 - isolate each provider at this boundary
+        except Exception as exc:  # noqa: BLE001 - isolate each provider at this boundary
             # Authentication failures and stderr may include private details.
             with self.lock:
-                self.results[name] = {**self.results.get(name, {}), "failed": True}
+                self.results[name] = {
+                    **self.results.get(name, {}),
+                    "failed": True,
+                    "loginRequired": isinstance(exc, LoginRequired),
+                }
         else:
             with self.lock:
                 self.results[name] = {"value": value, "at": int(time.time()), "failed": False}
@@ -57,7 +61,7 @@ class Snapshot:
                 self.running.discard(name)
 
     def update(self):
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        with ThreadPoolExecutor(max_workers=len(self.readers) or 1) as pool:
             for key, fn in self.readers.items():
                 pool.submit(self.read_one, key, fn)
 
@@ -74,6 +78,18 @@ class Snapshot:
                 "sources": self.results.copy(),
             }
 
+    def quotas(self):
+        """A compact view for reviewers, with no activity history or provider calls."""
+        data = self.snapshot()
+        data["pending"] = [name for name in data["pending"] if name != "activity"]
+        now = int(time.time())
+        sources = data["sources"]
+        sources.pop("activity", None)
+        for name, source in sources.items():
+            stale = source["failed"] or now - source.get("at", 0) >= 600
+            sources[name] = {**source, "stale": stale}
+        return data
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -89,9 +105,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.server_address[0] == "0.0.0.0":
             machine = socket.gethostname().lower()
             names.update({"0.0.0.0", machine, machine.split(".")[0] + ".local"})
-        return host in {f"{name}:{self.server.server_port}" for name in names} and (
-            self.headers.get("Origin") in (None, "http://" + host)
-            and self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none")
+        if host not in {f"{name}:{self.server.server_port}" for name in names}:
+            return False
+        if self.headers.get("Origin") not in (None, "http://" + host):
+            return False
+        # A link may open a read-only page from a different site. Keep cross-site
+        # subrequests and all cross-site refreshes blocked.
+        return self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none") or (
+            self.command == "GET"
+            and self.headers.get("Sec-Fetch-Mode") == "navigate"
+            and self.headers.get("Sec-Fetch-Dest") == "document"
         )
 
     def reply(self, status, data=b"", mime="text/plain"):
@@ -112,15 +135,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.reply(403)
         path = urlsplit(self.path).path
-        if path == ("/api/refresh" if post else "/api/state"):
+        if post:
+            if path != "/api/refresh":
+                return self.reply(404)
             if self.headers.get("X-Meter") != "local":
                 return self.reply(403)
-            data = self.server.snapshot.snapshot(refresh=post)
-            return self.reply(200, json.dumps(data, allow_nan=False).encode(), "application/json")
-        if post or path not in ASSETS:
+            data = self.server.snapshot.snapshot(refresh=True)
+        elif path == "/api/state":
+            data = self.server.snapshot.snapshot()
+        elif path == "/api/quotas":
+            data = self.server.snapshot.quotas()
+        elif path in ASSETS:
+            mime, file = ASSETS[path]
+            return self.reply(200, file.read_bytes(), mime)
+        else:
             return self.reply(404)
-        mime, file = ASSETS[path]
-        return self.reply(200, file.read_bytes(), mime)
+        indent = 2 if "text/html" in self.headers.get("Accept", "") else None
+        return self.reply(
+            200, json.dumps(data, allow_nan=False, indent=indent).encode(), "application/json"
+        )
 
     def do_GET(self):
         self.route(False)
