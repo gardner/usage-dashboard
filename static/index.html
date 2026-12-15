@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-NZ">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Meter · Usage &amp; quotas</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <div class="brand"><img src="/mark.svg" width="34" height="34" alt="" />Meter</div>
+        <div class="space"></div>
+        <span class="local"><span class="signal"></span>Local only</span>
+        <span id="clock"></span>
+        <button
+          class="icon"
+          id="theme"
+          title="Toggle colour theme"
+          aria-label="Toggle colour theme"
+        ></button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="row headline">
+        <div>
+          <h1>Usage &amp; quotas</h1>
+          <div id="updated" role="status">Reading local usage…</div>
+        </div>
+        <button id="refresh" class="primary"><span data-i="refresh"></span>Refresh</button>
+      </div>
+      <div id="notice" role="alert" hidden></div>
+      <section aria-label="Quota remaining by provider" id="cards"></section>
+      <section class="panel" aria-labelledby="activity-title">
+        <div class="row panel-header">
+          <div class="row title">
+            <h2 id="activity-title">Token activity</h2>
+            <button class="icon small" id="info" title="About the data" aria-label="About the data">
+              <span data-i="info"></span>
+            </button>
+          </div>
+          <div id="ranges" class="segment" aria-label="Activity period">
+            <button data-range="7">7D</button
+            ><button data-range="14" aria-pressed="true">14D</button
+            ><button data-range="30">30D</button>
+          </div>
+        </div>
+        <div id="chart-layout">
+          <div class="plot-col">
+            <div class="row chart-head">
+              <div>
+                <div id="total" class="figure">—</div>
+                <div id="range-caption" class="muted"></div>
+              </div>
+              <label class="toggle"
+                ><input type="checkbox" id="cache" /><i></i>Include cache reads</label
+              >
+            </div>
+            <div id="chart"></div>
+            <div id="tooltip" class="popover" hidden></div>
+          </div>
+          <div class="breakdown">
+            <div class="row legend-title">
+              <strong>By provider</strong><span class="muted">Tokens</span>
+            </div>
+            <div id="legend"></div>
+            <div id="agy-note" class="muted"></div>
+          </div>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="windows-title">
+        <div class="row panel-header">
+          <h2 id="windows-title">Quota windows</h2>
+          <select id="filter" aria-label="Filter quota windows">
+            <option value="">All providers</option>
+          </select>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>Window</th>
+                <th>Remaining</th>
+                <th>Resets in</th>
+                <th id="reset-zone">Reset time</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody id="limits"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer>
+        <span>All times in New Zealand · Pacific/Auckland</span
+        ><button class="text-btn" id="about">Data sources <span data-i="info"></span></button>
+      </footer>
+    </main>
+    <dialog id="detail" aria-labelledby="detail-title">
+      <div class="modal-top row">
+        <h2 id="detail-title"></h2>
+        <button class="icon" id="close" aria-label="Close"><span data-i="close"></span></button>
+      </div>
+      <div id="detail-content"></div>
+    </dialog>
+    <noscript>Enable JavaScript to load the dashboard from this local server.</noscript>
+  </body>
+</html>
