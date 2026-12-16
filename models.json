@@ -1,0 +1,98 @@
+[
+  {
+    "id": "claude-fable",
+    "cli": "claude",
+    "provider": "claude",
+    "model": "fable",
+    "pool": "Fable",
+    "includeShared": true,
+    "tier": "flagship"
+  },
+  {
+    "id": "claude-opus",
+    "cli": "claude",
+    "provider": "claude",
+    "model": "opus",
+    "pool": "Opus",
+    "includeShared": true,
+    "tier": "high"
+  },
+  {
+    "id": "claude-sonnet",
+    "cli": "claude",
+    "provider": "claude",
+    "model": "sonnet",
+    "pool": "Sonnet",
+    "includeShared": true,
+    "tier": "standard"
+  },
+  {
+    "id": "codex-gpt-6.3-astra",
+    "cli": "codex",
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "pool": null,
+    "tier": "flagship"
+  },
+  {
+    "id": "agy-neon",
+    "cli": "agy",
+    "provider": "agy",
+    "model": "gemini-4-neon-high",
+    "pool": "Gemini",
+    "includeShared": false,
+    "tier": "flagship"
+  },
+  {
+    "id": "agy-carbon",
+    "cli": "agy",
+    "provider": "agy",
+    "model": "gemini-4-carbon-high",
+    "pool": "Gemini",
+    "includeShared": false,
+    "tier": "high"
+  },
+  {
+    "id": "agy-hydrogen",
+    "cli": "agy",
+    "provider": "agy",
+    "model": "gemini-4-hydrogen-high",
+    "pool": "Gemini",
+    "includeShared": false,
+    "tier": "standard"
+  },
+  {
+    "id": "agy-opus",
+    "cli": "agy",
+    "provider": "agy",
+    "model": "claude-opus-5-5-high",
+    "pool": "Claude + GPT",
+    "includeShared": false,
+    "tier": "high"
+  },
+  {
+    "id": "agy-sonnet",
+    "cli": "agy",
+    "provider": "agy",
+    "model": "claude-sonnet-5-5-high",
+    "pool": "Claude + GPT",
+    "includeShared": false,
+    "tier": "standard"
+  },
+  {
+    "id": "opencode-qwen4-max",
+    "cli": "opencode",
+    "provider": "alibaba",
+    "model": "alibaba-token-plan/qwen4-max",
+    "pool": null,
+    "tier": "high"
+  },
+  {
+    "id": "opencode-glm-5.4",
+    "cli": "opencode",
+    "provider": "zai",
+    "model": "zai-coding-plan/glm-5.4",
+    "pool": null,
+    "tier": "high"
+  }
+]

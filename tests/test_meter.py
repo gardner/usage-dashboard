@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from activity import NZ, Activity, session_rows
 from quotas import bucket, parse_agy, parse_claude, parse_codex, parse_zai, reset_time, zai
-from server import Handler, Snapshot
+from server import Handler, MeterServer, Snapshot
 
 
 class Quotas(unittest.TestCase):
@@ -243,8 +243,51 @@ class ServerTest(unittest.TestCase):
             self.assertFalse(data["sources"]["alibaba"]["stale"])
             self.assertIn("activity", snap.snapshot()["sources"])
             self.assertNotIn("stale", snap.snapshot()["sources"]["alibaba"])
-        with patch("server.time.time", return_value=1601):
+        with patch("server.time.time", return_value=1899):
+            self.assertFalse(snap.quotas()["sources"]["alibaba"]["stale"])
+        with patch("server.time.time", return_value=1900):
             self.assertTrue(snap.quotas()["sources"]["alibaba"]["stale"])
+
+    def test_automatic_refresh_on_start_and_every_fifteen_minutes_without_a_browser(self):
+        snap = Snapshot({"codex": list})
+        with patch("server.threading.Thread") as thread, patch("server.time.time") as clock:
+            clock.return_value = 1000
+            snap.refresh_if_due()
+            thread.assert_called_once()
+            snap.read_one("codex", lambda: [bucket("Weekly", 12)])
+            clock.return_value = 1899
+            snap.refresh_if_due()
+            thread.assert_called_once()
+            clock.return_value = 1900
+            snap.refresh_if_due()
+            self.assertEqual(thread.call_count, 2)
+            clock.return_value = 2800
+            snap.refresh_if_due()
+            self.assertEqual(thread.call_count, 2)
+            self.assertEqual(snap.snapshot()["pending"], ["codex"])
+
+    def test_idle_server_refreshes_without_any_http_request(self):
+        collected = threading.Event()
+
+        def usage():
+            collected.set()
+            return [bucket("Weekly", 12)]
+
+        with MeterServer(("127.0.0.1", 0), Handler) as server, patch("server.time") as clock:
+            clock.time.return_value = 1899
+            server.snapshot = Snapshot({"codex": usage})
+            server.snapshot.started = 1000
+            server.service_actions()
+            self.assertFalse(collected.is_set())
+            clock.time.return_value = 1900
+            worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+            worker.start()
+            try:
+                self.assertTrue(collected.wait(2))
+                self.assertEqual(server.snapshot.snapshot()["started"], 1900)
+            finally:
+                server.shutdown()
+                worker.join(2)
 
     def test_refreshes_are_coalesced_and_throttled(self):
         snap = Snapshot({"codex": list})
@@ -312,10 +355,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(request("/", Host="other.test"), 403)
         self.assertEqual(request("/api/state"), 200)
         self.assertEqual(request("/api/quotas"), 200)
+        self.assertEqual(request("/api/rank"), 200)
         self.assertEqual(request("/api/refresh", "POST"), 403)
         self.assertEqual(request("/api/state", "POST"), 404)
+        self.assertEqual(request("/api/rank", "POST"), 404)
         self.assertEqual(request("/api/refresh"), 404)
         self.assertEqual(request("/api/quotas", Origin="https://elsewhere.test"), 403)
+        self.assertEqual(request("/api/rank", Origin="https://elsewhere.test"), 403)
         self.assertEqual(request("/api/state", **{"Sec-Fetch-Site": "cross-site"}), 403)
         self.assertEqual(
             request(

@@ -27,13 +27,20 @@
     <main class="wrap">
       <div class="row headline">
         <div>
-          <h1>Usage &amp; quotas</h1>
+          <h1 id="quota-title">Quota remaining</h1>
           <div id="updated" role="status">Reading local usage…</div>
         </div>
-        <button id="refresh" class="primary"><span data-i="refresh"></span>Refresh</button>
+        <div class="row controls">
+          <select id="filter" aria-label="Filter quota windows">
+            <option value="">All providers</option>
+          </select>
+          <button aria-label="Refresh" id="refresh" class="primary">
+            <span data-i="refresh"></span><span>Refresh</span>
+          </button>
+        </div>
       </div>
       <div id="notice" role="alert" hidden></div>
-      <section aria-label="Quota remaining by provider" id="cards"></section>
+      <section aria-labelledby="quota-title" id="limits" class="panel"></section>
       <section class="panel" aria-labelledby="activity-title">
         <div class="row panel-header">
           <div class="row title">
@@ -42,18 +49,29 @@
               <span data-i="info"></span>
             </button>
           </div>
-          <div id="ranges" class="segment" aria-label="Activity period">
-            <button data-range="7">7D</button
-            ><button data-range="14" aria-pressed="true">14D</button
-            ><button data-range="30">30D</button>
+          <div class="row activity-controls">
+            <div id="ranges" class="segment" role="group" aria-label="Bar chart period" hidden>
+              <button data-range="7" aria-pressed="false">7D</button>
+              <button data-range="14" aria-pressed="true">14D</button>
+              <button data-range="30" aria-pressed="false">30D</button>
+            </div>
+            <div id="views" class="segment" role="group" aria-label="Activity view">
+              <button data-view="calendar" aria-pressed="true">Calendar</button>
+              <button data-view="bars" aria-pressed="false">Bar chart</button>
+            </div>
           </div>
         </div>
-        <div id="chart-layout">
+        <div id="chart-layout" class="calendar">
           <div class="plot-col">
             <div class="row chart-head">
               <div>
-                <div id="total" class="figure">—</div>
+                <div class="calendar-only muted">30-day total</div>
+                <div id="total" class="figure" aria-live="polite">—</div>
                 <div id="range-caption" class="muted"></div>
+              </div>
+              <div class="calendar-only">
+                <div class="muted">Peak day</div>
+                <strong id="peak">—</strong><span class="muted" id="peak-day"></span>
               </div>
               <label class="toggle"
                 ><input type="checkbox" id="cache" /><i></i>Include cache reads</label
@@ -64,34 +82,12 @@
           </div>
           <div class="breakdown">
             <div class="row legend-title">
-              <strong>By provider</strong><span class="muted">Tokens</span>
+              <strong id="providers-label">Providers</strong>
+              <button class="text-btn" id="select-all" disabled>Clear all</button>
             </div>
-            <div id="legend"></div>
+            <div id="legend" role="group" aria-labelledby="providers-label"></div>
             <div id="agy-note" class="muted"></div>
           </div>
-        </div>
-      </section>
-      <section class="panel" aria-labelledby="windows-title">
-        <div class="row panel-header">
-          <h2 id="windows-title">Quota windows</h2>
-          <select id="filter" aria-label="Filter quota windows">
-            <option value="">All providers</option>
-          </select>
-        </div>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Provider</th>
-                <th>Window</th>
-                <th>Remaining</th>
-                <th>Resets in</th>
-                <th id="reset-zone">Reset time</th>
-                <th>Source</th>
-              </tr>
-            </thead>
-            <tbody id="limits"></tbody>
-          </table>
         </div>
       </section>
       <footer>

@@ -1,0 +1,14 @@
+[Unit]
+Description=Meter usage and quota dashboard
+
+[Service]
+WorkingDirectory=%h/src/usage-dashboard
+ExecStart=/usr/bin/python3 server.py
+Environment=TZ=Pacific/Auckland
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=default.target

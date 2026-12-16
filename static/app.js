@@ -9,7 +9,6 @@ const paths = {
   moon: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z",
   sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
   clock: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2",
-  plus: "M5 12h14M12 5v14",
 };
 const icon = (name) =>
   '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[name] + '"/></svg>';
@@ -47,8 +46,7 @@ const providers = {
     name: "Z.AI",
     logo: "zai",
     source: "Z.AI Coding Plan",
-    usage:
-      "Local OpenCode activity for Z.AI and Z.AI Coding Plan. The monthly tool allowance is separate from model use.",
+    usage: "Local OpenCode activity for Z.AI and Z.AI Coding Plan.",
   },
 };
 const ids = Object.keys(providers),
@@ -88,11 +86,12 @@ const remaining = (ts) => {
   const mins = Math.ceil((ts - now()) / 60);
   if (mins <= 0) return "Refresh due";
   if (mins < 60) return mins + "m";
-  if (mins < 1440) return Math.floor(mins / 60) + "h " + (mins % 60) + "m";
-  return Math.floor(mins / 1440) + "d " + Math.floor((mins % 1440) / 60) + "h";
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "");
+  return Math.floor(hours / 24) + "d" + (hours % 24 ? " " + (hours % 24) + "h" : "");
 };
 let state = { pending: ids, sources: {} },
-  days = 14,
+  days = 30,
   includeCache = false,
   manual,
   openId,
@@ -119,6 +118,9 @@ $("#theme").onclick = () =>
   theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 function snapshot(k) {
   const src = state.sources[k] || {};
+  // Z.AI also reports tool-call limits. Keep the dashboard focused on inference.
+  if (k === "zai" && src.value)
+    return { ...src, value: src.value.filter((w) => !w.name.endsWith(" · tools")) };
   if (k !== "alibaba" || !manual) return src;
   const current = src.value?.some((w) => !w.reset || w.reset > now());
   // Prefer the provider. A newer manual reading can replace a stale snapshot.
@@ -136,152 +138,177 @@ function snapshot(k) {
 const sourceName = (k, src) => (src.manual ? "Manual entry" : providers[k].source);
 const quotaPct = (k, value) =>
   k === "alibaba" ? fmt(Math.round(value * 10) / 10) + "%" : pct(value);
-const windowsFor = (k) =>
-  (snapshot(k).value || []).map((w) => ({ ...w, expired: !!w.reset && w.reset <= now() }));
 const pending = (k) => state.pending.includes(k);
 const activity = () => state.sources.activity?.value;
 const unavailable = (k) => !activity() || activity().errors.includes(k);
-function drawCards() {
-  $("#cards").innerHTML = ids
-    .map((k) => {
-      const src = snapshot(k),
-        rows = windowsFor(k);
-      const w = rows.filter((x) => !x.expired).sort((a, b) => a.left - b.left)[0];
-      const manualEntry = k === "alibaba" && (src.manual || (!w && !pending(k)));
-      const low = w && w.left <= 10;
-      const info = manualEntry
-        ? "Set balance"
-        : pending(k)
-          ? "Checking…"
-          : rows.length
-            ? "Refresh due"
-            : "Unavailable";
-      let label = w?.name.split(" · ").at(-1);
-      if (src.failed) label = "Last known";
-      if (src.manual) label = "Manual";
-      let body;
-      if (w) {
-        body =
-          '<div class="figure ' +
-          (low ? "danger" : "") +
-          '">' +
-          html(quotaPct(k, w.left)) +
-          "<small>left</small></div>" +
-          bar(w.left) +
-          '<div class="caption"><span>' +
-          html(label) +
-          '</span><span title="' +
-          stamp(w.reset) +
-          '">' +
-          (w.reset ? icon("clock") + remaining(w.reset) : "No reset") +
-          "</span></div>";
-      } else {
-        body =
-          '<div class="figure action">' +
-          (manualEntry ? icon("plus") : "") +
-          (manualEntry && manual ? "Update balance" : info) +
-          "</div>" +
-          bar(0) +
-          '<div class="caption">' +
-          (manualEntry ? "Personal Token Plan" : pending(k) ? "Reading quota" : "View details") +
-          "</div>";
-      }
-      return (
-        '<button class="card ' +
-        (low ? "exhausted" : "") +
-        '" style="' +
-        color(k) +
-        '" data-detail="' +
-        k +
-        '"><div class="card-head"><span class="provider">' +
-        mark(k) +
-        "</span>" +
-        icon("arrow") +
-        "</div>" +
-        body +
-        "</button>"
-      );
-    })
-    .join("");
+// Adapters put the period on either side of the model label.
+// Only group explicit periods. A reset timestamp alone says nothing about duration.
+const periods = ["Weekly", "Monthly", "Daily", "5-hour"];
+const other = "Other limits";
+const periodNames = new Map(periods.map((p) => [p.toLowerCase(), p]));
+function groupWindows(src) {
+  const groups = new Map();
+  const at = now();
+  for (const w of src.value || []) {
+    const parts = w.name.split(" · ");
+    const index = parts.findIndex((part) => periodNames.has(part.toLowerCase()));
+    const period = index === -1 ? other : periodNames.get(parts[index].toLowerCase());
+    if (index !== -1) parts.splice(index, 1);
+    if (!groups.has(period)) groups.set(period, []);
+    const label = parts.join(" · ");
+    groups.get(period).push({
+      ...w,
+      label,
+      expired: !!w.reset && w.reset <= at,
+    });
+  }
+  // A shared weekly cap applies to every pool. A named cap only blocks its own pool.
+  const exhausted = (groups.get("Weekly") || []).filter((w) => !w.expired && w.left === 0);
+  for (const w of groups.get("5-hour") || []) {
+    w.weeklyBlocked =
+      !src.failed &&
+      !w.expired &&
+      exhausted.some((week) => !week.label || week.label.toLowerCase() === w.label.toLowerCase());
+  }
+  return groups;
 }
-function drawTable() {
-  const filter = $("#filter").value;
-  $("#limits").innerHTML = ids
-    .filter((k) => !filter || k === filter)
-    .map((k) => {
-      const src = snapshot(k),
-        rows = windowsFor(k);
-      const status = src.manual ? "Manual" : src.failed ? "Stale" : "Live";
-      const name =
-        '<td><button class="provider" data-detail="' + k + '">' + mark(k) + "</button></td>";
-      if (!rows.length)
-        return (
-          "<tr>" +
-          name +
-          '<td colspan="5"><button class="text-btn" data-detail="' +
-          k +
-          '">' +
-          (k === "alibaba" && !pending(k)
-            ? "Record console balance"
-            : pending(k)
-              ? "Checking quota…"
-              : "No current data · View details") +
-          "</button></td></tr>"
-        );
-      return rows
-        .map(
-          (w) =>
-            '<tr style="' +
-            color(k) +
-            '">' +
-            name +
-            "<td>" +
-            html(w.name) +
-            '</td><td><div class="pair ' +
-            (w.left <= 10 ? "danger" : "") +
-            '">' +
-            (w.expired ? "Expired" : bar(w.left) + html(quotaPct(k, w.left))) +
-            "</div></td><td>" +
-            remaining(w.reset) +
-            "</td><td>" +
-            stamp(w.reset) +
-            '</td><td><span class="tag ' +
-            (w.expired || status !== "Live" ? "saved" : "") +
-            '" title="' +
-            html(sourceName(k, src) + " · " + stamp(src.at)) +
-            '">' +
-            (w.expired ? "Expired" : status) +
-            "</span></td></tr>",
-        )
-        .join("");
+
+function providerCell({ k, src }) {
+  const status = src.manual
+    ? "Manual"
+    : src.failed && src.value
+      ? "Stale"
+      : pending(k)
+        ? "Checking…"
+        : "";
+  const note = status ? `<span class="source-note">${status}</span>` : "";
+  return `<th scope="row"><button class="provider" data-detail="${k}" title="${html(sourceName(k, src) + " · " + stamp(src.at))}">
+    ${mark(k)} ${icon("arrow")}</button>${note}</th>`;
+}
+
+function quotaCell({ k, groups }, period) {
+  const windows = groups.get(period);
+  const cls = period === "5-hour" ? ' class="short-window"' : "";
+  if (!windows) return `<td${cls}><span class="absent" title="No window reported">—</span></td>`;
+  const values = windows
+    .map((w) => {
+      const label = w.label || (windows.length > 1 ? "Overall" : "");
+      const caption = label ? `<span class="pool">${html(label)}</span>` : "";
+      if (w.expired) return `<div class="reading expired">${caption}Expired</div>`;
+      const reset = w.reset
+        ? `<span class="countdown"><span>Resets in </span>${icon("clock")}${remaining(w.reset)}</span>`
+        : "";
+      const status = w.weeklyBlocked ? " weekly-blocked" : w.left <= 10 ? " low" : "";
+      const note = w.weeklyBlocked ? '<span class="weekly-note">Weekly limit reached</span>' : "";
+      return `<div class="reading${status}" title="${w.reset ? "Resets " + stamp(w.reset) : "Reset time unavailable"}">
+      <div class="balance"><b>${html(quotaPct(k, w.left))}</b>${caption}${note}${reset}</div>
+      ${bar(w.left)}</div>`;
     })
     .join("");
+  return `<td${cls} style="${color(k)}">${values}</td>`;
+}
+
+function quotaTable(rows, columns) {
+  const headers = columns
+    .map((period) =>
+      period === "5-hour"
+        ? `<th scope="col" class="short-window">${icon("clock")} 5-hour</th>`
+        : `<th scope="col">${period}</th>`,
+    )
+    .join("");
+  const body = rows
+    .map(
+      (row) =>
+        `<tr data-detail="${row.k}">${providerCell(row)}${columns.map((period) => quotaCell(row, period)).join("")}</tr>`,
+    )
+    .join("");
+  const group = columns.length === 1 ? columns[0] : "All";
+  return `<table aria-label="${group} quotas by provider" data-period="${group}"><thead><tr>
+    <th scope="col">Provider</th>${headers}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+const compact = matchMedia("(max-width: 760px)");
+function drawQuotas() {
+  const filter = $("#filter").value;
+  const all = ids.map((k) => {
+    const src = snapshot(k);
+    return { k, src, groups: groupWindows(src) };
+  });
+  const rows = all.filter((row) => !filter || row.k === filter);
+  const columns = [...periods, other].filter((p) => all.some((row) => row.groups.has(p)));
+  // Keep the comparison columns stable while filtering. On phones stack
+  // periods vertically, leaving out providers that don't report that window.
+  const batches = compact.matches
+    ? columns.map((p) => [p])
+    : columns.length > periods.length
+      ? [periods, [other]]
+      : [columns];
+  const tables = batches
+    .map((batch) => {
+      const matching = rows.filter((row) => batch.some((p) => row.groups.has(p)));
+      return matching.length ? quotaTable(matching, batch) : "";
+    })
+    .join("");
+  const unavailable = rows
+    .filter((row) => !row.groups.size)
+    .map(({ k }) => {
+      const label = pending(k)
+        ? "Checking quota…"
+        : k === "alibaba"
+          ? "Set balance"
+          : "Unavailable";
+      return `<button class="missing" data-detail="${k}"><span class="provider">${mark(k)}</span>${label} ${icon("arrow")}</button>`;
+    })
+    .join("");
+  const limits = $("#limits");
+  const focus = limits.contains(document.activeElement) ? document.activeElement : null;
+  const period = focus?.closest("table")?.dataset.period;
+  limits.innerHTML = tables + unavailable;
+  if (focus?.dataset.detail) {
+    const table = limits.querySelector(`[data-period="${period}"]`) || limits;
+    table
+      .querySelector(`button[data-detail="${focus.dataset.detail}"]`)
+      ?.focus({ preventScroll: true });
+  }
 }
 for (const k of ids) $("#filter").add(new Option(providers[k].name, k));
-$("#filter").onchange = drawTable;
+$("#filter").onchange = drawQuotas;
+compact.addEventListener("change", drawQuotas);
 const rowsFor = (k) => activity()?.daily[k].slice(-days) || [];
 const tokens = (row) => row.input + row.output + (includeCache ? row.cache : 0);
-function graph() {
-  $("#tooltip").hidden = true;
-  const data = activity();
-  if (!data) {
-    $("#chart").textContent = state.sources.activity?.failed
-      ? "Local usage unavailable."
-      : "Loading activity…";
-    return;
-  }
-  const dates = data.dates.slice(-days);
-  const values = Object.fromEntries(metered.map((k) => [k, rowsFor(k).map(tokens)]));
-  const totals = dates.map((_, i) => sum(metered.map((k) => values[k][i])));
-  const all = sum(totals);
-  const byProvider = Object.fromEntries(metered.map((k) => [k, sum(values[k])]));
+const calendarMode = () => $("#chart-layout").classList.contains("calendar");
+const selected = new Set(metered);
+
+function drawCalendar(dates, totals) {
+  const peak = Math.max(...totals);
+  // Calendar dates already correspond to NZ days. Calculate their weekday
+  // independently of the viewer's time zone, with Monday in column one.
+  const first = (new Date(dates[0] + "T00:00:00Z").getUTCDay() + 6) % 7;
+  const headings = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    .map((label) => `<span aria-hidden="true">${label}</span>`)
+    .join("");
+  const cells = dates
+    .map((date, i) => {
+      // More contrast at the low end keeps quieter days visible beside a large spike.
+      const level = totals[i] ? Math.ceil(5 * Math.sqrt(totals[i] / peak)) : 0;
+      const position = i === 0 ? ` style="grid-column-start:${first + 1}"` : "";
+      const label = dayLabel(date);
+      const number = Number(date.slice(-2));
+      return `<button class="heat-day" data-day="${i}" data-date="${date}" data-level="${level}"${position}
+      aria-label="${label}, ${fmt(totals[i])} tokens">${number === 1 ? label : number}</button>`;
+    })
+    .join("");
+  const levels = Array.from({ length: 6 }, (_, i) => `<i data-level="${i}"></i>`).join("");
+  $("#chart").innerHTML = `<div class="heat-grid">${headings}${cells}</div>
+    <div class="heat-key" aria-hidden="true">Less ${levels} More</div>`;
+  $("#peak").textContent = peak ? short(peak) : "—";
+  $("#peak-day").textContent = peak ? " · " + dayLabel(dates[totals.indexOf(peak)]) : "";
+}
+
+function drawBars(dates, totals, values, active) {
   const step = Math.max(1, Math.max(...totals) / 4);
   const unit = 10 ** Math.floor(Math.log10(step));
   const max = 4 * unit * [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n >= step / unit);
-  $("#total").textContent = short(all);
-  $("#total").title = fmt(all) + " tokens";
-  $("#range-caption").textContent =
-    dayLabel(dates[0]) + " – " + dayLabel(dates.at(-1)) + " · Local tokens";
   const width = $("#chart").clientWidth;
   const stride = Math.max(1, Math.ceil((days * 42) / (width - 40)));
   const grid = Array.from(
@@ -299,7 +326,7 @@ function graph() {
     .map((date, i) => {
       const label =
         (days - i - 1) % stride === 0 ? '<span class="x-label">' + dayLabel(date) + "</span>" : "";
-      const blocks = metered
+      const blocks = active
         .map((k) =>
           values[k][i] ? '<i style="' + color(k) + ";--v:" + values[k][i] + '"></i>' : "",
         )
@@ -323,6 +350,68 @@ function graph() {
     .join("");
   $("#chart").innerHTML =
     '<div class="graph">' + grid + '<div class="columns">' + bars + "</div></div>";
+}
+
+// Build the checkboxes once. A refresh or resize must preserve focus and choices.
+$("#legend").innerHTML = metered
+  .map(
+    (k) =>
+      `<label class="legend-row" style="${color(k)}">
+    <span class="stat"><input type="checkbox" data-provider="${k}" aria-label="${providers[k].name}" disabled>
+    <span class="legend-key">${providers[k].name}</span><b>—</b></span>${bar(0)}</label>`,
+  )
+  .join("");
+
+function graph() {
+  $("#tooltip").hidden = true;
+  const data = activity();
+  if (!data) {
+    $("#chart").textContent = state.sources.activity?.failed
+      ? "Local usage unavailable."
+      : "Loading activity…";
+    return;
+  }
+  const dates = data.dates.slice(-days);
+  const values = Object.fromEntries(metered.map((k) => [k, rowsFor(k).map(tokens)]));
+  const selectable = metered.filter((k) => !unavailable(k));
+  const active = selectable.filter((k) => selected.has(k));
+  const totals = dates.map((_, i) => sum(active.map((k) => values[k][i])));
+  const all = sum(totals);
+  $("#total").textContent = active.length ? short(all) : "—";
+  $("#total").title = active.length ? fmt(all) + " tokens" : "";
+  $("#range-caption").textContent = active.length
+    ? dayLabel(dates[0]) + " – " + dayLabel(dates.at(-1)) + " · Local tokens"
+    : "Local tokens";
+  // The controls show each provider's share of available usage even when
+  // unchecked. Calendar cells, tooltips and the total use the selection.
+  const byProvider = Object.fromEntries(selectable.map((k) => [k, sum(values[k])]));
+  const combined = sum(Object.values(byProvider));
+  $("#select-all").textContent = active.length === selectable.length ? "Clear all" : "Select all";
+  $("#select-all").disabled = !selectable.length;
+  for (const input of document.querySelectorAll("#legend input")) {
+    const k = input.dataset.provider;
+    const row = input.closest("label");
+    const value = byProvider[k];
+    input.disabled = unavailable(k);
+    input.checked = active.includes(k);
+    row.classList.toggle("excluded", !input.checked);
+    row.querySelector("b").textContent = input.disabled ? "—" : short(value);
+    row.querySelector("b").title = input.disabled ? "Unavailable" : fmt(value) + " tokens";
+    row
+      .querySelector(".fill")
+      .style.setProperty(
+        "--pct",
+        combined && !input.disabled ? (100 * value) / combined + "%" : "0%",
+      );
+  }
+  if (!active.length) {
+    $("#chart").innerHTML =
+      `<div class="empty-chart">${selectable.length ? "Select a provider" : "No token data available"}</div>`;
+    $("#peak").textContent = "—";
+    $("#peak-day").textContent = "";
+  } else if (calendarMode()) drawCalendar(dates, totals);
+  else drawBars(dates, totals, values, active);
+
   function tooltip(el) {
     const i = +el.dataset.day,
       tip = $("#tooltip");
@@ -330,17 +419,11 @@ function graph() {
       "<strong>" +
       dayLabel(dates[i]) +
       " · " +
-      short(totals[i]) +
+      fmt(totals[i]) +
+      " tokens" +
       "</strong>" +
-      metered
-        .map(
-          (k) =>
-            '<div class="row">' +
-            key(k) +
-            "<span>" +
-            (unavailable(k) ? "—" : short(values[k][i])) +
-            "</span></div>",
-        )
+      active
+        .map((k) => '<div class="row">' + key(k) + "<span>" + fmt(values[k][i]) + "</span></div>")
         .join("");
     tip.hidden = false;
     const parent = $(".plot-col").getBoundingClientRect(),
@@ -348,39 +431,50 @@ function graph() {
     const x = col.left - parent.left + col.width / 2;
     tip.style.left =
       Math.max(0, Math.min(parent.width - tip.offsetWidth, x - tip.offsetWidth / 2)) + "px";
-    tip.style.top = "16px";
+    const above = col.top - parent.top - tip.offsetHeight - 6;
+    const below = col.bottom - parent.top + 6;
+    tip.style.top = calendarMode() ? (above < -40 ? below : above) + "px" : "16px";
   }
-  document.querySelectorAll(".column").forEach((el) => {
+  document.querySelectorAll("#chart [data-day]").forEach((el) => {
     for (const name of ["pointerenter", "focus", "click"])
       el.addEventListener(name, () => tooltip(el));
     for (const name of ["pointerleave", "blur"])
       el.addEventListener(name, () => ($("#tooltip").hidden = true));
   });
-  $("#legend").innerHTML = [...metered]
-    .sort((a, b) => byProvider[b] - byProvider[a])
-    .map(
-      (k) =>
-        '<button class="legend-row" data-detail="' +
-        k +
-        '" style="' +
-        color(k) +
-        '" title="' +
-        fmt(byProvider[k]) +
-        ' tokens"><div class="stat">' +
-        key(k) +
-        "<b>" +
-        (unavailable(k) ? "—" : short(byProvider[k])) +
-        "</b></div>" +
-        bar(all ? (100 * byProvider[k]) / all : 0) +
-        "</button>",
-    )
-    .join("");
   $("#agy-note").textContent = unavailable("agy")
     ? "Antigravity activity unavailable."
     : "Antigravity · " +
       sum(rowsFor("agy").map((x) => x.calls)) +
       " conversations. Token counts unavailable.";
 }
+$("#chart").onkeydown = (e) => {
+  if (e.key === "Escape") $("#tooltip").hidden = true;
+};
+$("#legend").onchange = (e) => {
+  const k = e.target.dataset.provider;
+  if (e.target.checked) selected.add(k);
+  else selected.delete(k);
+  graph();
+};
+$("#select-all").onclick = () => {
+  const clear = metered.every((k) => unavailable(k) || selected.has(k));
+  for (const k of metered) {
+    if (clear) selected.delete(k);
+    else selected.add(k);
+  }
+  graph();
+};
+$("#views").onclick = (e) => {
+  if (!e.target.dataset.view) return;
+  const calendar = e.target.dataset.view === "calendar";
+  $("#chart-layout").classList.toggle("calendar", calendar);
+  $("#ranges").hidden = calendar;
+  document
+    .querySelectorAll("[data-view]")
+    .forEach((btn) => btn.setAttribute("aria-pressed", String(btn === e.target)));
+  days = calendar ? 30 : Number($('#ranges [aria-pressed="true"]').dataset.range);
+  graph();
+};
 $("#ranges").onclick = (e) => {
   if (!e.target.dataset.range) return;
   days = Number(e.target.dataset.range);
@@ -408,15 +502,15 @@ function showInfo() {
   openId = "info";
   $("#detail-title").textContent = "About these numbers";
   $("#detail-content").innerHTML =
-    "<p>Cards show the lowest remaining percentage across each provider’s current limits. Expand a card or check the table for every window.</p>" +
-    "<h3>Activity on this machine</h3><p>Daily totals use New Zealand calendar days, including today. Input includes cache writes. Output includes reported reasoning. Switch on cache reads to include reused input.</p>" +
+    "<p>Each percentage shows the balance left in that window. A dash means the provider did not report a limit for that period. Select a provider to see exact reset times, sources and local counts.</p>" +
+    "<h3>Activity on this machine</h3><p>Daily totals use New Zealand calendar days, including today. Select providers to combine their tokens in both views. The calendar covers 30 days. Its colour scale runs from zero to the busiest day for your selection. Hover, focus or tap a day for exact counts. Input includes cache writes. Output includes reported reasoning. Switch on cache reads to include reused input.</p>" +
     "<p>Quota percentages cover your account. Local counts can differ from the provider’s billing units or omit work done on another device.</p>" +
     "<h3>Data sources</h3><ul>" +
     ids
       .map((k) => "<li><b>" + providers[k].name + "</b> · " + providers[k].source + "</li>")
       .join("") +
     "</ul>" +
-    "<p>Meter reads local counters and checks quotas while this tab is open. It never requests model completions. Bailian reports plan usage and reset times. Manual fallback entries stay in this browser.</p>";
+    "<p>Meter reads local counters and checks quotas every 15 minutes. It never requests model completions. Bailian reports plan usage and reset times. Manual fallback entries stay in this browser.</p>";
   if (!dialog.open) dialog.showModal();
 }
 $("#info").onclick = $("#about").onclick = showInfo;
@@ -484,8 +578,9 @@ function editBalance(e) {
 }
 function showProvider(k) {
   openId = k;
-  const src = snapshot(k),
-    rows = windowsFor(k);
+  const src = snapshot(k);
+  const groups = groupWindows(src);
+  const rows = [...periods, other].flatMap((period) => groups.get(period) || []);
   $("#detail-title").innerHTML = '<span class="provider">' + mark(k) + "</span>";
   const counts = rowsFor(k);
   const count = (field) => sum(counts.map((r) => r[field]));
@@ -514,7 +609,7 @@ function showProvider(k) {
     rows
       .map(
         (w) =>
-          '<div class="detail-window" style="' +
+          `<div class="detail-window${w.weeklyBlocked ? " weekly-blocked" : ""}" style="` +
           color(k) +
           '"><div class="row"><b>' +
           html(w.name) +
@@ -523,6 +618,7 @@ function showProvider(k) {
           "</strong></div>" +
           bar(w.expired ? 0 : w.left) +
           '<div class="muted">' +
+          (w.weeklyBlocked ? "Weekly limit reached · " : "") +
           (k === "alibaba" && !w.expired ? html(quotaPct(k, 100 - w.left)) + " used · " : "") +
           (w.total ? fmt(w.remaining) + " of " + fmt(w.total) + " left · " : "") +
           (w.reset ? "Resets " + stamp(w.reset) : "Reset time unavailable") +
@@ -563,7 +659,7 @@ function render() {
   $("#updated").innerHTML = updating
     ? "Updating usage…"
     : state.started
-      ? "Updated " + clock(state.started) + '<span class="extra"> · Refreshes every 10 min</span>'
+      ? "Updated " + clock(state.started) + '<span class="extra"> · Refreshes every 15 min</span>'
       : "Waiting for data";
   const failed = Object.entries(state.sources)
     .filter(([k, v]) => v.failed)
@@ -571,8 +667,7 @@ function render() {
   if (activity()?.errors.length) failed.push("Local history incomplete");
   $("#notice").hidden = !failed.length;
   $("#notice").textContent = "Could not refresh all sources. " + failed.join(" · ");
-  drawCards();
-  drawTable();
+  drawQuotas();
   graph();
   if (dialog.open && openId !== "info" && !$("#credit-form")?.contains(document.activeElement))
     showProvider(openId);
@@ -587,10 +682,6 @@ async function load(refresh = false) {
     });
     if (!response.ok) throw Error();
     state = await response.json();
-    if (!refresh && !state.pending.length && now() - state.started > 600) {
-      fetching = false;
-      return load(true);
-    }
     render();
     if (state.pending.length) setTimeout(() => load(), 1000);
     else if (refresh && now() - state.started < 30)
@@ -607,10 +698,9 @@ $("#refresh").onclick = () => load(true);
 setInterval(() => {
   if (!document.hidden) {
     $("#clock").textContent = clock(now());
-    if (now() - state.started > 600) load();
+    if (now() - state.started >= 15 * 60) load();
     else if (!dialog.open) {
-      drawCards();
-      drawTable();
+      drawQuotas();
     }
   }
 }, 30000);

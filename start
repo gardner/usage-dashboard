@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the local dashboard for this login session. No startup files are changed.
+# Use the installed service when present. Otherwise start a transient one.
 set -eu
 cd -- "$(dirname -- "$0")"
 export TZ=Pacific/Auckland
@@ -13,6 +13,17 @@ if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1024 || 10#$port > 65535 ));
     echo 'Choose a port between 1024 and 65535.' >&2
     exit 2
 fi
+case "$(systemctl --user show meter-dashboard.service -p UnitFileState --value 2>/dev/null)" in
+    enabled|disabled|linked)
+        if [[ -n "${METER_HOST:-}${METER_PORT:-}${METER_CLAUDE_CWD:-}" ]]; then
+            echo 'Set overrides on the installed unit with systemctl --user edit meter-dashboard.' >&2
+            exit 2
+        fi
+        systemctl --user start meter-dashboard.service
+        echo 'Meter is running with the installed service settings.'
+        exit 0
+        ;;
+esac
 if systemctl --user is-active --quiet meter-dashboard.service; then
     echo "Meter is already running. Use systemctl --user stop meter-dashboard before changing settings."
     exit 0

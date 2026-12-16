@@ -5,14 +5,33 @@ It defaults to IPv4 loopback, serves its own assets and renders times in Pacific
 
 ## Run
 
-On this workstation, run `./start` and open [Meter](http://127.0.0.1:8765/).
-This starts a transient user service. It does not install a login or boot hook.
-Stop it with `systemctl --user stop meter-dashboard`. Run `./start` again after a reboot.
+Open [Meter](http://127.0.0.1:8765/). This workstation runs the enabled
+`meter-dashboard.service` user unit. It starts at boot with user lingering
+enabled, restarts after a crash and serves the LAN on port 8765. A plain
+`./start` uses the installed service settings. Check it with
+`systemctl --user status meter-dashboard`. Stop automatic startup with
+`systemctl --user disable --now meter-dashboard`.
 
-For access from other devices on a trusted network, stop the existing service
-and start it on all IPv4 interfaces with `METER_HOST=0.0.0.0 ./start`. Open
-`http://<machine-ip>:8765/` on the other device. A plain `./start` after
-stopping the service restores loopback-only access.
+To install the persistent unit from a checkout at `~/src/usage-dashboard`,
+stop any transient copy first. The supplied unit defaults to loopback.
+
+```sh
+install -Dm644 meter-dashboard.service ~/.config/systemd/user/meter-dashboard.service
+systemctl --user daemon-reload
+systemctl --user enable --now meter-dashboard.service
+loginctl show-user "$USER" -p Linger
+```
+
+Use `systemctl --user edit meter-dashboard` for workstation overrides under
+`[Service]`. Set `Environment=METER_HOST=0.0.0.0` only for a trusted network.
+Set `Environment=METER_CLAUDE_CWD=%h/src/disco` for a trusted Claude directory
+and include the Node.js bin directory in the unit's PATH if using nvm.
+Restart with `systemctl --user restart meter-dashboard` after changes.
+Without lingering the user service starts on login.
+
+For a temporary service on machines without the installed unit, run
+`./start` or `METER_HOST=0.0.0.0 ./start`. Stop it with
+`systemctl --user stop meter-dashboard`.
 
 Alternatively, use Python 3.11+ with timezone data in the foreground.
 
@@ -25,19 +44,53 @@ you already trust in Claude Code. On this workstation the launcher selects
 `~/src/disco` when available. Override it with `METER_CLAUDE_CWD`. Neither
 the dashboard nor the launcher accepts a trust prompt.
 
-Click a card for all windows and local counts. The headline shows the lowest
-remaining percentage across the provider's unexpired windows. Antigravity has
-separate model pools. The quota table shows them individually. A window without
-a known reset has no countdown. The visible tab checks for new readings every
-ten minutes. Manual refresh has a 30-second minimum interval. Failed reads
+Compare remaining balances by period. Weekly and monthly quotas sit side by
+side. Daily quotas appear when reported, and five-hour quotas have a separate
+shaded column. On phones, each period gets its own list. A dash means the
+provider did not report that window. A zero means the quota is exhausted.
+An exhausted weekly quota greys out the matching five-hour balance.
+Named model limits apply only to their own pool. Meter hides Z.AI tool calls
+in the dashboard so the percentages reflect remaining model quota.
+Select a provider for exact reset times, sources and local counts.
+
+Meter collects usage at startup and every
+15 minutes even when all browser tabs are closed. Manual refresh starts a new
+15-minute interval and has a 30-second minimum interval. Failed reads
 keep the last available numbers with a stale indication.
 
 ## JSON for review clients
 
-Use [the compact quota snapshot](http://127.0.0.1:8765/api/quotas) to compare
-the available windows, or [the full dashboard state](http://127.0.0.1:8765/api/state)
-for the activity history. Both are read-only GET requests. Open either address in
-a browser without a custom header. From another device use the host's LAN IP.
+Use [the ranked model list](http://127.0.0.1:8765/api/rank) for eligible CLI
+and model combinations, [the compact quota snapshot](http://127.0.0.1:8765/api/quotas)
+to inspect raw windows, or [the full dashboard state](http://127.0.0.1:8765/api/state)
+for the activity history. All three are read-only GET requests. Open any address
+in a browser without a custom header. From another device use the host's LAN IP.
+
+```sh
+curl -fsS http://127.0.0.1:8765/api/rank
+curl -fsS 'http://127.0.0.1:8765/api/rank?by=pace'
+curl -fsS 'http://127.0.0.1:8765/api/rank?by=tier&min_left=20'
+```
+
+`/api/rank` returns a single flat `ranked` list of eligible combinations only,
+along with `by`, `minLeft`, `started` and `pending`. Providers that are pending,
+missing, failed, stale, expired, exhausted or below `min_left` (default `10`)
+are omitted. Each entry has a semantic `id` (e.g. `claude-fable`,
+`codex-gpt-6.3-astra`, `agy-neon`, `agy-opus`, `opencode-qwen4-max`), `cli`,
+`provider`, `model`, `pool`, `tier` (`flagship` > `high` > `standard`),
+effective `left` (minimum across applicable windows), `pace` (percentage points
+ahead of or behind linear burn on the longest applicable window), `reset` and
+the matching `windows`.
+
+- `by=quota` (default): highest effective `left` first, breaking ties by
+  longest-window balance, then `tier`, then soonest reset.
+- `by=pace`: highest use-it-or-lose-it surplus (`pace`) first.
+- `by=tier`: highest `tier` first while above `min_left`, then highest `left`.
+- `min_left=0..100`: minimum percentage left in every applicable window (default
+  `10`; exhausted `0%` windows remain excluded).
+
+Edit `models.json` to add, remove or re-tier models. Meter reloads it
+automatically when modified.
 
 ```sh
 curl -fsS http://127.0.0.1:8765/api/quotas
@@ -49,15 +102,15 @@ has a window `name`, percentage `left` from 0 to 100 and `reset` in Unix seconds
 or null. Manual balances are browser-local and never appear in the JSON.
 
 Skip providers in `pending` or with missing, failed or stale data. The compact
-endpoint marks a reading stale after ten minutes or a failed refresh. Discard
+endpoint marks a reading stale after 15 minutes or a failed refresh. Discard
 expired windows until refreshed. Check all limits applying to the intended
 model. For example, an exhausted weekly allocation blocks a review even if
 the five-hour allocation has reset. Antigravity has separate model pools,
 and Z.AI's tools allowance is separate from its model limits.
 
-GET returns the cached snapshot without starting any commands. A fresh server
-starts empty. If no dashboard tab is open or the data is stale, request one
-refresh, then poll the snapshot until the relevant providers leave `pending`.
+GET returns the cached snapshot without starting any commands. During startup,
+poll the snapshot until the relevant providers leave `pending`. For an expired
+window or a retry after correcting a connection issue, request a manual refresh.
 
 ```sh
 curl -fsS -X POST -H 'X-Meter: local' http://127.0.0.1:8765/api/refresh >/dev/null
@@ -107,6 +160,18 @@ unavailable, the Alibaba panel also accepts a manual entry for this browser.
 A successful live reading takes precedence. No sign-in flow is exposed over
 the dashboard's HTTP interface.
 
+## Token activity
+
+The calendar uses the existing 30 days of local token counts. Select any
+combination of Codex, Claude, Alibaba and Z.AI to sum their activity per day.
+Each square shows one New Zealand date. The colour scale runs from zero
+to the busiest day in the selection. Hover, focus or tap a day for its
+breakdown. Antigravity reports conversations and steps without comparable
+token counts, so it stays outside the total.
+
+Switch to the bar chart for 7, 14 or 30 days. Both views share the provider
+selection and the cache setting. The quota filter above works independently.
+
 ## Interpretation and privacy
 
 Calendar ranges include today. The chart counts input, cache writes and output,
@@ -129,6 +194,10 @@ only on a trusted network. Do not publish or forward the port to the internet.
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+For optional browser checks, run `node --test tests/dashboard.test.cjs`
+with Playwright and its Chromium browser installed. These tests serve local
+assets and synthetic quota snapshots inside the browser.
 
 Tests use synthetic records without provider requests. Provider icons are from
 [Lobe Icons](https://github.com/lobehub/lobe-icons) under the MIT license.
