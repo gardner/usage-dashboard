@@ -1,14 +1,5 @@
 [
   {
-    "id": "claude-fable",
-    "cli": "claude",
-    "provider": "claude",
-    "model": "fable",
-    "pool": "Fable",
-    "includeShared": true,
-    "tier": "flagship"
-  },
-  {
     "id": "claude-opus",
     "cli": "claude",
     "provider": "claude",

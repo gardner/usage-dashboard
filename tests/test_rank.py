@@ -89,10 +89,7 @@ class RankingTests(unittest.TestCase):
         providers = {entry["provider"] for entry in catalog}
         self.assertEqual(providers, {"claude", "codex", "agy", "alibaba", "zai"})
         by_id = {entry["id"]: entry for entry in catalog}
-        self.assertGreater(
-            TIER_RANK[by_id["claude-fable"]["tier"]],
-            TIER_RANK[by_id["claude-opus"]["tier"]],
-        )
+        self.assertNotIn("claude-fable", by_id)
         self.assertGreater(
             TIER_RANK[by_id["claude-opus"]["tier"]],
             TIER_RANK[by_id["claude-sonnet"]["tier"]],
@@ -124,12 +121,11 @@ class RankingTests(unittest.TestCase):
         ids = [item["id"] for item in result["ranked"]]
         self.assertNotIn("opencode-glm-5.4", ids)
         self.assertEqual(
-            ids[:6],
+            ids[:5],
             [
                 "agy-opus",
                 "agy-sonnet",
                 "codex-gpt-6.3-astra",
-                "claude-fable",
                 "claude-opus",
                 "claude-sonnet",
             ],
@@ -146,32 +142,34 @@ class RankingTests(unittest.TestCase):
         # AGY Claude+GPT is untouched at 100% with no reset timer (0.0 surplus)
         # AGY Gemini has 81.5% weekly left with 6 days left (-4.2 surplus)
         # Alibaba has 13.8% monthly left with 22 days left (-59.5 surplus)
-        self.assertEqual(ids[0], "claude-fable")
-        self.assertEqual(ids[3], "codex-gpt-6.3-astra")
-        self.assertEqual(ids[4], "agy-opus")
-        self.assertEqual(ids[6], "agy-neon")
+        self.assertEqual(ids[0], "claude-opus")
+        self.assertEqual(ids[2], "codex-gpt-6.3-astra")
+        self.assertEqual(ids[3], "agy-opus")
+        self.assertEqual(ids[5], "agy-neon")
         self.assertEqual(ids[-1], "opencode-qwen4-max")
         by_id = {item["id"]: item for item in result["ranked"]}
-        self.assertGreater(by_id["claude-fable"]["pace"], 50)
+        self.assertGreater(by_id["claude-opus"]["pace"], 50)
         self.assertLess(by_id["opencode-qwen4-max"]["pace"], -50)
 
     def test_rank_by_tier_orders_by_tier_then_remaining_quota(self):
         now = 1_800_000_000
         result = rank_quotas(sample_snapshot(now), by="tier", now=now)
         ids = [item["id"] for item in result["ranked"]]
-        # Flagship models first, sorted by remaining quota: codex (91) > claude-fable (84) > agy-neon (81.5)
-        self.assertEqual(ids[:3], ["codex-gpt-6.3-astra", "claude-fable", "agy-neon"])
+        # Flagship models first, sorted by remaining quota: codex (91) > agy-neon (81.5)
+        self.assertEqual(ids[:2], ["codex-gpt-6.3-astra", "agy-neon"])
         # High tier next: agy-opus (100) > claude-opus (84) > agy-carbon (81.5) > opencode-qwen4-max (13.8)
         self.assertEqual(
-            ids[3:7],
+            ids[2:6],
             ["agy-opus", "claude-opus", "agy-carbon", "opencode-qwen4-max"],
         )
 
     def test_pool_isolation_for_claude_agy_and_zai_tools(self):
         now = 1_800_000_000
         snap = sample_snapshot(now)
-        # Exhaust only Claude's Fable pool: claude-fable drops, opus & sonnet stay.
-        snap["sources"]["claude"]["value"][2]["left"] = 0.0
+        # Exhaust only Claude's Sonnet pool: claude-sonnet drops, opus stays.
+        snap["sources"]["claude"]["value"].append(
+            {"name": "Weekly · Sonnet", "left": 0.0, "reset": now + 2 * DAY}
+        )
         # Exhaust AGY Gemini pool: Gemini models drop, Claude + GPT stays.
         snap["sources"]["agy"]["value"][0]["left"] = 0.0
         # Give Z.AI healthy inference quota but 0% tools quota: glm-5.4 stays eligible.
@@ -179,9 +177,8 @@ class RankingTests(unittest.TestCase):
         snap["sources"]["zai"]["value"][2]["left"] = 0.0
 
         ids = {item["id"] for item in rank_quotas(snap, now=now)["ranked"]}
-        self.assertNotIn("claude-fable", ids)
+        self.assertNotIn("claude-sonnet", ids)
         self.assertIn("claude-opus", ids)
-        self.assertIn("claude-sonnet", ids)
         self.assertNotIn("agy-neon", ids)
         self.assertNotIn("agy-carbon", ids)
         self.assertIn("agy-opus", ids)
@@ -293,7 +290,7 @@ class RankEndpointTests(unittest.TestCase):
             self.assertEqual(status, 200)
             data = json.loads(body)
             self.assertEqual(data["by"], "pace")
-            self.assertEqual(data["ranked"][0]["id"], "claude-fable")
+            self.assertEqual(data["ranked"][0]["id"], "claude-opus")
 
             status, body = self.fetch("/api/rank?by=tier&min_left=20")
             self.assertEqual(status, 200)

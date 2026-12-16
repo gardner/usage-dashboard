@@ -75,7 +75,7 @@ curl -fsS 'http://127.0.0.1:8765/api/rank?by=tier&min_left=20'
 `/api/rank` returns a single flat `ranked` list of eligible combinations only,
 along with `by`, `minLeft`, `started` and `pending`. Providers that are pending,
 missing, failed, stale, expired, exhausted or below `min_left` (default `10`)
-are omitted. Each entry has a semantic `id` (e.g. `claude-fable`,
+are omitted. Each entry has a semantic `id` (e.g. `claude-opus`,
 `codex-gpt-6.3-astra`, `agy-neon`, `agy-opus`, `opencode-qwen4-max`), `cli`,
 `provider`, `model`, `pool`, `tier` (`flagship` > `high` > `standard`),
 effective `left` (minimum across applicable windows), `pace` (percentage points
