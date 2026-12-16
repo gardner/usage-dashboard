@@ -3,6 +3,8 @@
 A private, single-user dashboard for coding assistant quotas and local activity.
 It defaults to IPv4 loopback, serves its own assets and renders times in Pacific/Auckland.
 
+![Meter dashboard](docs/screenshot.webp)
+
 ## Run
 
 Open [Meter](http://127.0.0.1:8765/). This workstation runs the enabled
