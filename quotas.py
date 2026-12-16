@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import select
+import ssl
 import subprocess
 import time
 from datetime import datetime, timedelta
@@ -216,8 +217,10 @@ def zai():
         if len(selected) != 1:
             raise ValueError("Select a Z.AI account in OpenCode")
         key = selected[0]["value"]["key"]
-    # Fixed TLS destination. No redirects or model calls.
-    connection = HTTPSConnection("api.z.ai", timeout=10)
+    # Fixed TLS destination with verified default SSL context (Python 3.11+).
+    connection = HTTPSConnection(  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+        "api.z.ai", timeout=10, context=ssl.create_default_context()
+    )
     try:
         connection.request(
             "GET",
